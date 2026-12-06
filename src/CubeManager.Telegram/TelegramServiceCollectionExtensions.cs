@@ -22,6 +22,7 @@ public static class TelegramServiceCollectionExtensions
         // 기본 명령
         services.AddSingleton<ICommandHandler, PingCommandHandler>();
         services.AddSingleton<ICommandHandler, HelpCommandHandler>();
+        services.AddSingleton<ICommandHandler, LogCommandHandler>();
 
         // 리포트 명령 (이미지 응답)
         services.AddSingleton<ICommandHandler, SalesCommandHandler>();

@@ -432,8 +432,14 @@ public class ReservationSalesTab : UserControl
             await FetchWebAndUpdate();
             ToastNotification.Show($"예약 {_reservations.Count}건 조회 완료.", ToastType.Success);
         }
+        catch (SiteAccessBlockedException ex)
+        {
+            Log.Warning("수동 예약 조회 차단(403): {Message}", ex.Message);
+            ToastNotification.Show(ex.Message, ToastType.Warning);
+        }
         catch (Exception ex)
         {
+            Log.Warning(ex, "수동 예약 조회 실패");
             ToastNotification.Show($"조회 실패: {ex.Message}", ToastType.Error);
         }
         finally
@@ -445,6 +451,13 @@ public class ReservationSalesTab : UserControl
     // ===== 웹 조회 (자동, 조용히) =====
     private async Task FetchWebSilently()
     {
+        // 403 차단 후 휴식 중이면 사이트에 요청하지 않는다 (계속 두드리면 차단이 연장됨).
+        // 수동 '웹 조회'는 그대로 허용 → 성공하면 휴식 해제.
+        if (_scraperService.AutoFetchBlockedUntil is not null) return;
+
+        // 창이 최소화돼 있으면 화면을 아무도 안 보므로 생략 (복원 후 다음 주기에 조회)
+        if (FindForm()?.WindowState == FormWindowState.Minimized) return;
+
         try
         {
             var prevCount = _reservations.Count;
@@ -452,9 +465,16 @@ public class ReservationSalesTab : UserControl
             if (_reservations.Count != prevCount && _reservations.Count > 0)
                 ToastNotification.Show($"예약 {_reservations.Count}건 갱신됨.", ToastType.Info);
         }
-        catch
+        catch (SiteAccessBlockedException ex)
         {
-            // 자동 갱신 실패는 조용히 무시 (로그만)
+            // 차단 감지 시 1회만 알림 (이후 휴식 시간 동안은 위에서 조기 반환)
+            Log.Warning("자동 예약 조회 차단(403): {Message}", ex.Message);
+            ToastNotification.Show(ex.Message, ToastType.Warning);
+        }
+        catch (Exception ex)
+        {
+            // 자동 갱신 실패는 화면에 띄우지 않고 로그만
+            Log.Warning(ex, "자동 예약 조회 실패");
         }
     }
 

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Runtime.Versioning;
 using System.Text.RegularExpressions;
 using AngleSharp;
@@ -14,14 +15,27 @@ namespace CubeManager.Core.Services;
 [SupportedOSPlatform("windows")]
 public class ReservationScraperService : IReservationScraperService
 {
+    // 헤더 없는 요청은 호스팅 방화벽이 봇으로 분류하기 쉽다 → 일반 크롬 브라우저처럼 보낸다.
+    private const string BrowserUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    // 403 차단 시 자동 조회 휴식: 30분 → 60분 → 120분(최대). 조회 성공 시 초기화.
+    private const int BlockCooldownBaseMinutes = 30;
+    private const int BlockCooldownMaxMinutes = 120;
+
     private readonly IConfigRepository _configRepo;
     private HttpClient? _httpClient;
-    private System.Net.CookieContainer? _cookieContainer;
+    private CookieContainer? _cookieContainer;
+    private DateTime? _blockedUntil;
+    private int _consecutiveBlocks;
 
     public ReservationScraperService(IConfigRepository configRepo)
     {
         _configRepo = configRepo;
     }
+
+    public DateTime? AutoFetchBlockedUntil =>
+        _blockedUntil is { } until && until > DateTime.Now ? until : null;
 
     public async Task<IEnumerable<Reservation>> FetchReservationsAsync(DateTime date)
     {
@@ -36,15 +50,8 @@ public class ReservationScraperService : IReservationScraperService
         if (_httpClient == null)
             await LoginAsync(id, pw, baseUrl);
 
-        // 2) 세션 유효성 검증: 관리자 페이지 접근 시도
-        if (!await IsSessionValidAsync(baseUrl))
-        {
-            Log.Information("세션 만료 확인 — 재로그인");
-            DisposeClient();
-            await LoginAsync(id, pw, baseUrl);
-        }
-
-        // 3) 실제 예약 조회
+        // 2) 예약 조회. 세션 확인용 /adm/ 요청은 따로 보내지 않는다 (요청 수 절반 → 차단 위험 감소).
+        //    세션 만료는 응답이 로그인 페이지인지로 판별해 재로그인 1회.
         var dateStr = date.ToString("yy-MM-dd");
         var url = $"{baseUrl}/adm/room_list.php?sfl=r_date&stx={dateStr}";
         Log.Information("예약 조회: {Url}", url);
@@ -52,25 +59,26 @@ public class ReservationScraperService : IReservationScraperService
         string html;
         try
         {
-            html = await _httpClient!.GetStringAsync(url);
+            html = await GetHtmlAsync(url);
         }
         catch (HttpRequestException ex)
         {
-            // 네트워크 에러 → 재로그인 1회 시도
+            // 네트워크 에러(403 제외 — 403은 SiteAccessBlockedException) → 재로그인 1회 시도
             Log.Warning(ex, "HTTP 요청 실패 — 재로그인 시도");
             DisposeClient();
             await LoginAsync(id, pw, baseUrl);
-            html = await _httpClient!.GetStringAsync(url);
+            html = await GetHtmlAsync(url);
         }
 
-        // 응답이 로그인 페이지면 재시도 (이중 방어)
         if (IsLoginPage(html))
         {
-            Log.Warning("응답이 로그인 페이지 — 재로그인");
+            Log.Information("세션 만료(로그인 페이지 응답) — 재로그인");
             DisposeClient();
             await LoginAsync(id, pw, baseUrl);
-            html = await _httpClient!.GetStringAsync(url);
+            html = await GetHtmlAsync(url);
         }
+
+        ResetBlockState();
 
         var config = Configuration.Default;
         var context = BrowsingContext.New(config);
@@ -89,9 +97,7 @@ public class ReservationScraperService : IReservationScraperService
                           ?? "http://www.cubeescape.co.kr";
 
             // HttpClient + CookieContainer로 직접 POST 로그인
-            var cookieContainer = new System.Net.CookieContainer();
-            using var handler = new HttpClientHandler { CookieContainer = cookieContainer };
-            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+            using var client = CreateClient(new CookieContainer(), TimeSpan.FromSeconds(15));
 
             var loginData = new FormUrlEncodedContent([
                 new KeyValuePair<string, string>("mb_id", id),
@@ -127,24 +133,6 @@ public class ReservationScraperService : IReservationScraperService
         return (CredentialHelper.Decrypt(encId), CredentialHelper.Decrypt(encPw));
     }
 
-    /// <summary>세션 유효성 검증: 관리자 페이지에 실제 접근 가능한지 확인</summary>
-    private async Task<bool> IsSessionValidAsync(string baseUrl)
-    {
-        if (_httpClient == null) return false;
-        try
-        {
-            var html = await _httpClient.GetStringAsync($"{baseUrl}/adm/");
-            // 로그인 페이지로 리다이렉트되면 세션 만료
-            if (IsLoginPage(html)) return false;
-            // 관리자 페이지 컨텐츠가 있으면 유효
-            return html.Contains("예약") || html.Contains("관리") || html.Contains("adm");
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     /// <summary>응답 HTML이 로그인 페이지인지 판별</summary>
     private static bool IsLoginPage(string html) =>
         html.Contains("login_check") || html.Contains("mb_password") || html.Contains("로그인");
@@ -152,9 +140,8 @@ public class ReservationScraperService : IReservationScraperService
     /// <summary>새로 로그인</summary>
     private async Task LoginAsync(string id, string pw, string baseUrl)
     {
-        _cookieContainer = new System.Net.CookieContainer();
-        var handler = new HttpClientHandler { CookieContainer = _cookieContainer };
-        _httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+        _cookieContainer = new CookieContainer();
+        _httpClient = CreateClient(_cookieContainer, TimeSpan.FromSeconds(30));
 
         var loginData = new FormUrlEncodedContent([
             new KeyValuePair<string, string>("mb_id", id),
@@ -162,8 +149,79 @@ public class ReservationScraperService : IReservationScraperService
             new KeyValuePair<string, string>("url", $"{baseUrl}/adm")
         ]);
 
-        await _httpClient.PostAsync($"{baseUrl}/bbs/login_check.php", loginData);
-        Log.Information("웹 로그인 완료");
+        var loginUrl = $"{baseUrl}/bbs/login_check.php";
+        using var response = await _httpClient.PostAsync(loginUrl, loginData);
+        await ThrowIfBlockedAsync(response, loginUrl);
+        Log.Information("웹 로그인 완료 (응답 {Status})", (int)response.StatusCode);
+    }
+
+    /// <summary>GET 후 상태 확인. 403은 차단 처리, 그 외 실패는 URL·코드를 남기고 HttpRequestException.</summary>
+    private async Task<string> GetHtmlAsync(string url)
+    {
+        using var response = await _httpClient!.GetAsync(url);
+        await ThrowIfBlockedAsync(response, url);
+
+        if (!response.IsSuccessStatusCode)
+            Log.Warning("예약 사이트 응답 오류: {Status} {Url}", (int)response.StatusCode, url);
+        response.EnsureSuccessStatusCode();
+
+        return await response.Content.ReadAsStringAsync();
+    }
+
+    /// <summary>
+    /// 403이면 재시도하지 않고 자동 조회 휴식 시간을 정한 뒤 SiteAccessBlockedException.
+    /// 차단 상태에서 계속 요청하면 방화벽 차단이 연장되므로 즉시 멈춘다.
+    /// </summary>
+    private async Task ThrowIfBlockedAsync(HttpResponseMessage response, string url)
+    {
+        if (response.StatusCode != HttpStatusCode.Forbidden) return;
+
+        var body = await ReadSnippetAsync(response);
+        _consecutiveBlocks++;
+        var minutes = Math.Min(
+            BlockCooldownBaseMinutes << Math.Min(_consecutiveBlocks - 1, 3),
+            BlockCooldownMaxMinutes);
+        var until = DateTime.Now.AddMinutes(minutes);
+        _blockedUntil = until;
+
+        Log.Warning(
+            "[SCRAPER] 예약 사이트 403 차단 — {Url} | Server={Server} | 연속 {Count}회 | 자동 조회 {Until:HH:mm}까지 중지 | 본문: {Body}",
+            url, response.Headers.Server?.ToString() ?? "", _consecutiveBlocks, until, body);
+
+        DisposeClient(); // 차단된 세션은 버리고 다음 시도 때 새로 로그인
+        throw new SiteAccessBlockedException(until);
+    }
+
+    private void ResetBlockState()
+    {
+        if (_consecutiveBlocks > 0)
+            Log.Information("[SCRAPER] 예약 사이트 접속 회복 (직전 연속 차단 {Count}회)", _consecutiveBlocks);
+        _consecutiveBlocks = 0;
+        _blockedUntil = null;
+    }
+
+    private static async Task<string> ReadSnippetAsync(HttpResponseMessage response)
+    {
+        try
+        {
+            var text = Regex.Replace(await response.Content.ReadAsStringAsync(), @"\s+", " ").Trim();
+            return text.Length > 300 ? text[..300] : text;
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static HttpClient CreateClient(CookieContainer cookies, TimeSpan timeout)
+    {
+        var handler = new HttpClientHandler { CookieContainer = cookies };
+        var client = new HttpClient(handler) { Timeout = timeout };
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", BrowserUserAgent);
+        client.DefaultRequestHeaders.TryAddWithoutValidation("Accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "ko-KR,ko;q=0.9,en;q=0.8");
+        return client;
     }
 
     /// <summary>기존 HttpClient 정리</summary>
