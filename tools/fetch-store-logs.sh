@@ -33,10 +33,11 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/logs/$name" > "$work/blob"
-[[ "$(head -c 4 "$work/blob")" == "CML1" ]] || { echo "형식 오류: $name" >&2; exit 1; }
+[[ "$(dd if="$work/blob" bs=1 count=4 status=none)" == "CML1" ]] || { echo "형식 오류: $name" >&2; exit 1; }
 
-tail -c +5 "$work/blob" | head -c "$WRAPPED_LEN" > "$work/wrapped"
-tail -c +$((5 + WRAPPED_LEN)) "$work/blob" | head -c 16 > "$work/iv"
+# 파이프(tail | head)는 큰 파일에서 SIGPIPE로 pipefail에 걸리므로 dd로 자른다
+dd if="$work/blob" of="$work/wrapped" bs=1 skip=4 count="$WRAPPED_LEN" status=none
+dd if="$work/blob" of="$work/iv" bs=1 skip=$((4 + WRAPPED_LEN)) count=16 status=none
 tail -c +$((5 + WRAPPED_LEN + 16)) "$work/blob" > "$work/cipher"
 
 openssl pkeyutl -decrypt -inkey "$KEY" -in "$work/wrapped" -out "$work/key" \
