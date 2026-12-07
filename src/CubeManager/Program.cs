@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using CubeManager.Core.Helpers;
 using CubeManager.Core.Interfaces.Repositories;
@@ -140,6 +141,11 @@ static class Program
         services.AddSingleton<IAlertService, AlertService>();
         services.AddSingleton<IUpdateCheckService, UpdateCheckService>();
         services.AddSingleton<ILogMailService, LogMailService>();
+        // 개발자용 로그 업로드 토큰: 릴리스 빌드 시 GitHub Secret(LOG_UPLOAD_TOKEN)에서 어셈블리 메타데이터로 주입
+        var logUploadToken = typeof(Program).Assembly
+            .GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(a => a.Key == "LogUploadToken")?.Value;
+        services.AddSingleton<ILogUploadService>(_ => new LogUploadService(logUploadToken));
 
         // Telegram Bot
         services.AddCubeManagerTelegram();

@@ -8,7 +8,7 @@
     <LangVersion>12</LangVersion>
     <UseWindowsForms>true</UseWindowsForms>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    <Version>0.3.33</Version>
+    <Version>0.3.34</Version>
     <AssemblyVersion>0.3.24.0</AssemblyVersion>
     <FileVersion>0.3.24.0</FileVersion>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -44,6 +44,14 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+  </ItemGroup>
+
+  <!-- 개발자용 로그 업로드 토큰 (릴리스 워크플로가 -p:LogUploadToken= 으로 주입, 로컬 빌드는 비어 있음) -->
+  <ItemGroup Condition="'$(LogUploadToken)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>LogUploadToken</_Parameter1>
+      <_Parameter2>$(LogUploadToken)</_Parameter2>
+    </AssemblyAttribute>
   </ItemGroup>
 
 </Project>

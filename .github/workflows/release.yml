@@ -47,6 +47,8 @@ jobs:
 
       - name: Publish
         shell: pwsh
+        env:
+          LOG_UPLOAD_TOKEN: ${{ secrets.LOG_UPLOAD_TOKEN }}
         run: |
           dotnet publish src/CubeManager/CubeManager.csproj `
             -c Release `
@@ -55,6 +57,7 @@ jobs:
             -p:Version=${{ steps.version.outputs.value }} `
             -p:AssemblyVersion=${{ steps.version.outputs.value }}.0 `
             -p:FileVersion=${{ steps.version.outputs.value }}.0 `
+            -p:LogUploadToken=$env:LOG_UPLOAD_TOKEN `
             -o publish
 
       - name: Build installer

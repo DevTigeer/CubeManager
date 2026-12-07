@@ -295,3 +295,13 @@ git push origin v0.3.1
 6. 자동업데이트 코드가 없는 버전 사용자에게는 첫 자동업데이트 빌드의 setup.exe를 한 번 수동 전달 필요
 
 이 안내를 누락하면 개발자가 "커밋만 하고 끝"으로 오해해 사용자 앱이 새 버전을 못 보는 사고가 발생한다.
+
+---
+
+## 매장 PC 로그 원격 확인
+
+> 상세: docs/deployment/remote-logs.md
+
+- 사용자가 텔레그램에 `/로그`를 보내면 매장 앱이 로그를 암호화해 비공개 저장소 `DevTigeer/cubemanager-logs`에 올린다.
+- 개발 맥에서 `tools/fetch-store-logs.sh` 실행 → `~/Downloads/cube-store-logs/<업로드명>/` 에 복호화 (`info.txt`에 앱 버전·공인 IP·예약 사이트 접속 진단).
+- 매장 오류 조사 시 사용자에게 "로그 파일 보내 달라" 대신 **`/로그` 입력만 요청**하고 직접 받아 본다.

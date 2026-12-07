@@ -125,6 +125,42 @@ public class ReservationScraperService : IReservationScraperService
         }
     }
 
+    public async Task<string> DiagnoseSiteAccessAsync()
+    {
+        var baseUrl = await _configRepo.GetAsync("web_base_url") ?? "http://www.cubeescape.co.kr";
+        var home = $"{baseUrl}/";
+
+        // 브라우저 방식이 403 → IP 차단 / 브라우저 방식 200 + UA 없음 403 → UA 필터만
+        using var browserLike = CreateClient(new CookieContainer(), TimeSpan.FromSeconds(10));
+        using var bare = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+
+        var lines = new List<string>
+        {
+            $"공인 IP: {await ProbeAsync(bare, "https://api.ipify.org", readBody: true)}",
+            $"예약 사이트(앱 방식): {await ProbeAsync(browserLike, home)}",
+            $"예약 사이트(UA 없음): {await ProbeAsync(bare, home)}",
+            $"자동 조회 휴식: {(AutoFetchBlockedUntil is { } until ? $"{until:HH:mm}까지" : "없음")}"
+        };
+        var text = string.Join("\n", lines);
+        Log.Information("[SCRAPER] 접속 진단\n{Diag}", text);
+        return text;
+    }
+
+    private static async Task<string> ProbeAsync(HttpClient client, string url, bool readBody = false)
+    {
+        try
+        {
+            using var response = await client.GetAsync(url);
+            if (readBody && response.IsSuccessStatusCode)
+                return (await response.Content.ReadAsStringAsync()).Trim();
+            return $"{(int)response.StatusCode} {response.StatusCode}";
+        }
+        catch (Exception ex)
+        {
+            return $"실패 ({ex.GetType().Name}: {ex.Message})";
+        }
+    }
+
     private async Task<(string id, string pw)> GetCredentialsAsync()
     {
         var encId = await _configRepo.GetAsync("web_login_id") ?? "";
