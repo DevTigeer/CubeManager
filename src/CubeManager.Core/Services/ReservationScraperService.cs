@@ -46,16 +46,34 @@ public class ReservationScraperService : IReservationScraperService
         var baseUrl = await _configRepo.GetAsync("web_base_url")
                       ?? "http://www.cubeescape.co.kr";
 
-        // 1) 클라이언트가 없으면 새로 로그인
-        if (_httpClient == null)
-            await LoginAsync(id, pw, baseUrl);
-
-        // 2) 예약 조회. 세션 확인용 /adm/ 요청은 따로 보내지 않는다 (요청 수 절반 → 차단 위험 감소).
-        //    세션 만료는 응답이 로그인 페이지인지로 판별해 재로그인 1회.
         var dateStr = date.ToString("yy-MM-dd");
         var url = $"{baseUrl}/adm/room_list.php?sfl=r_date&stx={dateStr}";
         Log.Information("예약 조회: {Url}", url);
 
+        var html = await FetchListHtmlAsync(id, pw, baseUrl, url);
+
+        ResetBlockState();
+
+        var config = Configuration.Default;
+        var context = BrowsingContext.New(config);
+        var page = await context.OpenAsync(req => req.Content(html));
+
+        var results = ParseReservations(page, date);
+        Log.Information("예약 조회 완료: {Count}건", results.Count);
+        return results;
+    }
+
+    /// <summary>
+    /// 예약 목록 HTML을 가져온다. 로그인은 세션이 없거나 실제로 끊겼을 때만 한다.
+    /// 평소에는 주기당 GET 1회 (브라우저로 페이지를 새로고침하는 것과 같은 수준).
+    /// </summary>
+    private async Task<string> FetchListHtmlAsync(string id, string pw, string baseUrl, string url)
+    {
+        // 1) 세션(클라이언트)이 없으면 로그인
+        if (_httpClient == null)
+            await LoginAsync(id, pw, baseUrl);
+
+        // 2) 예약 조회
         string html;
         try
         {
@@ -70,23 +88,35 @@ public class ReservationScraperService : IReservationScraperService
             html = await GetHtmlAsync(url);
         }
 
-        if (IsLoginPage(html))
+        // 3) 세션 만료 판정: 예약 목록 표가 있으면 로그인된 정상 응답이다.
+        //    관리자 화면은 로그인 상태에서도 "로그인" 문구를 포함해, 문구만으로 판정하면
+        //    매 주기 재로그인하게 된다 (v0.3.34까지 하루 수백 회 로그인의 원인).
+        if (!HasReservationList(html) && IsLoginPage(html))
         {
-            Log.Information("세션 만료(로그인 페이지 응답) — 재로그인");
+            Log.Information("세션 만료(로그인 페이지 응답) — 재로그인 | {Page}", DescribePage(html));
             DisposeClient();
             await LoginAsync(id, pw, baseUrl);
             html = await GetHtmlAsync(url);
+
+            if (!HasReservationList(html))
+                Log.Warning("재로그인 후에도 예약 목록이 없음 | {Page}", DescribePage(html));
         }
 
-        ResetBlockState();
+        return html;
+    }
 
-        var config = Configuration.Default;
-        var context = BrowsingContext.New(config);
-        var page = await context.OpenAsync(req => req.Content(html));
+    /// <summary>예약 목록 표(헤더에 예약번호·예약자)가 있는 응답인지. 예약 0건인 날도 헤더는 있다.</summary>
+    private static bool HasReservationList(string html) =>
+        html.Contains("<table", StringComparison.OrdinalIgnoreCase)
+        && html.Contains("예약번호") && html.Contains("예약자");
 
-        var results = ParseReservations(page, date);
-        Log.Information("예약 조회 완료: {Count}건", results.Count);
-        return results;
+    /// <summary>판정 근거를 로그로 남기기 위한 요약 (본문 내용은 남기지 않는다).</summary>
+    private static string DescribePage(string html)
+    {
+        var title = Regex.Match(html, @"<title>\s*(.*?)\s*</title>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        return $"길이={html.Length}, 제목='{(title.Success ? title.Groups[1].Value : "")}', " +
+               $"표={HasReservationList(html)}, login_check={html.Contains("login_check")}, " +
+               $"mb_password={html.Contains("mb_password")}, 로그인문구={html.Contains("로그인")}";
     }
 
     public async Task<bool> TestConnectionAsync(string id, string password)

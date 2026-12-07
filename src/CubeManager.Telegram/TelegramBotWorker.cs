@@ -18,6 +18,9 @@ public sealed class TelegramBotWorker : ITelegramBotWorker
     private HashSet<long> _allowedChatIds = new();
     private long _ownerChatId;
     private bool _running;
+    private static readonly TimeSpan PollingErrorStreakGap = TimeSpan.FromMinutes(5);
+    private int _consecutivePollingErrors;
+    private DateTime _lastPollingErrorAt = DateTime.MinValue;
 
     public TelegramBotWorker(ITelegramBotConfigService configService, CommandRouter router)
     {
@@ -149,9 +152,27 @@ public sealed class TelegramBotWorker : ITelegramBotWorker
         }
     }
 
-    private Task HandleErrorAsync(ITelegramBotClient bot, Exception ex, CancellationToken ct)
+    /// <summary>
+    /// 폴링 오류 처리. 수신 루프는 이 메서드가 끝나면 즉시 재시도하므로, 여기서 기다리지 않으면
+    /// 인터넷이 끊긴 동안 초당 수백 번 재시도하며 로그를 채운다 (실제로 27분에 38만 건 → 로그 1GB).
+    /// 연속 오류가 쌓일수록 2초 → 최대 30초까지 대기하고, 로그는 첫 오류와 이후 20번째마다만 남긴다.
+    /// 마지막 오류 후 5분이 지나면 새 장애로 보고 처음부터 다시 센다.
+    /// </summary>
+    private async Task HandleErrorAsync(ITelegramBotClient bot, Exception ex, CancellationToken ct)
     {
-        Log.Error(ex, "Telegram polling error");
-        return Task.CompletedTask;
+        var now = DateTime.UtcNow;
+        if (now - _lastPollingErrorAt > PollingErrorStreakGap)
+            _consecutivePollingErrors = 0;
+        _lastPollingErrorAt = now;
+
+        var count = ++_consecutivePollingErrors;
+        if (count == 1)
+            Log.Error(ex, "Telegram polling error");
+        else if (count % 20 == 0)
+            Log.Warning("Telegram polling error 계속됨 (연속 {Count}회): {Message}", count, ex.Message);
+
+        var delaySeconds = Math.Min(2 * count, 30);
+        try { await Task.Delay(TimeSpan.FromSeconds(delaySeconds), ct); }
+        catch (OperationCanceledException) { /* shutdown */ }
     }
 }
