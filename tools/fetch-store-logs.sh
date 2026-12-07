@@ -16,7 +16,11 @@ OUT_ROOT="${CUBE_LOG_OUT:-$HOME/Downloads/cube-store-logs}"
 WRAPPED_LEN=384   # RSA-3072
 
 list() {
-  gh api "repos/$REPO/contents/logs" --jq '[.[] | select(.name | endswith(".cmlog")) | .name] | sort | .[]' 2>/dev/null || true
+  # logs/ 폴더가 아직 없으면(업로드 0건) gh가 404 본문을 stdout에 찍으므로 실패 시 출력 버림
+  local out
+  if out=$(gh api "repos/$REPO/contents/logs" --jq '[.[] | select(.name | endswith(".cmlog")) | .name] | sort | .[]' 2>/dev/null); then
+    printf '%s\n' "$out" | grep -E '\.cmlog$' || true
+  fi
 }
 
 if [[ "${1:-}" == "--list" ]]; then list; exit 0; fi
