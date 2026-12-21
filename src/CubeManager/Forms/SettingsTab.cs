@@ -69,7 +69,10 @@ public class SettingsTab : UserControl
             await ButtonFactory.RunWithLoadingAsync(btnTest, "테스트 중...", async () =>
             {
                 var ok = await _scraperService.TestConnectionAsync(txtId.Text, txtPw.Text);
-                ToastNotification.Show(ok ? "연결 성공!" : "로그인 실패: ID/PW를 확인하세요.",
+                // 사이트가 접속을 막은 상태면 ID/PW 문제가 아니므로 그 이유를 보여 준다
+                ToastNotification.Show(
+                    ok ? "연결 성공!"
+                       : _scraperService.AutoFetchBlockedReason ?? "로그인 실패: ID/PW를 확인하세요.",
                     ok ? ToastType.Success : ToastType.Error);
             });
         };

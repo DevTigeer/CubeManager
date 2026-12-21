@@ -135,7 +135,8 @@ public class WebCredentialSetupDialog : Form
             }
             else
             {
-                SetStatus("✗ 로그인 실패: ID/PW를 확인하세요.", Color.FromArgb(244, 67, 54));
+                SetStatus($"✗ {_scraperService.AutoFetchBlockedReason ?? "로그인 실패: ID/PW를 확인하세요."}",
+                    Color.FromArgb(244, 67, 54));
             }
         }
         catch (Exception ex)

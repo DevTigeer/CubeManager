@@ -26,6 +26,7 @@ public class ReservationSalesTab : UserControl
     private readonly CheckBox _chkAutoRefresh;
     private readonly Label _lblLastFetch;
     private readonly System.Windows.Forms.Timer _autoRefreshTimer;
+    private bool _fetchingWeb; // 웹 조회 진행 중 (UI 스레드에서만 접근)
 
     // 우측 결제 요약 라벨들
     private readonly Label _lblSumCard, _lblSumCash, _lblSumTransfer;
@@ -434,7 +435,7 @@ public class ReservationSalesTab : UserControl
         }
         catch (SiteAccessBlockedException ex)
         {
-            Log.Warning("수동 예약 조회 차단(403): {Message}", ex.Message);
+            Log.Warning("수동 예약 조회 중지: {Message}", ex.Message);
             ToastNotification.Show(ex.Message, ToastType.Warning);
         }
         catch (Exception ex)
@@ -451,12 +452,16 @@ public class ReservationSalesTab : UserControl
     // ===== 웹 조회 (자동, 조용히) =====
     private async Task FetchWebSilently()
     {
-        // 403 차단 후 휴식 중이면 사이트에 요청하지 않는다 (계속 두드리면 차단이 연장됨).
-        // 수동 '웹 조회'는 그대로 허용 → 성공하면 휴식 해제.
+        // 사이트 거부(403/429)나 로그인 실패 후 휴식 중이면 사이트에 요청하지 않는다
+        // (계속 두드리면 차단이 연장되거나 비밀번호 대입 공격처럼 보임).
+        // 수동 '웹 조회'는 허용 → 성공하면 휴식 해제.
         if (_scraperService.AutoFetchBlockedUntil is not null) return;
 
         // 창이 최소화돼 있으면 화면을 아무도 안 보므로 생략 (복원 후 다음 주기에 조회)
         if (FindForm()?.WindowState == FormWindowState.Minimized) return;
+
+        // 앞선 조회가 아직 끝나지 않았으면 건너뛴다 (밀린 조회가 연달아 나가지 않게)
+        if (_fetchingWeb) return;
 
         try
         {
@@ -467,8 +472,8 @@ public class ReservationSalesTab : UserControl
         }
         catch (SiteAccessBlockedException ex)
         {
-            // 차단 감지 시 1회만 알림 (이후 휴식 시간 동안은 위에서 조기 반환)
-            Log.Warning("자동 예약 조회 차단(403): {Message}", ex.Message);
+            // 휴식 시작 시 1회만 알림 (이후 휴식 시간 동안은 위에서 조기 반환)
+            Log.Warning("자동 예약 조회 중지: {Message}", ex.Message);
             ToastNotification.Show(ex.Message, ToastType.Warning);
         }
         catch (Exception ex)
@@ -484,7 +489,16 @@ public class ReservationSalesTab : UserControl
         await CommitCurrentGridEditAsync();
 
         // 1. 웹에서 스크래핑
-        var scraped = (await _scraperService.FetchReservationsAsync(_dtpDate.Value)).ToList();
+        List<Reservation> scraped;
+        _fetchingWeb = true;
+        try
+        {
+            scraped = (await _scraperService.FetchReservationsAsync(_dtpDate.Value)).ToList();
+        }
+        finally
+        {
+            _fetchingWeb = false;
+        }
 
         // 2. DB에 Upsert (기존 예약 상태는 보존됨)
         foreach (var r in scraped)
