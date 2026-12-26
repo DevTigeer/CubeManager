@@ -14,9 +14,9 @@ public class ScheduleInputDialog : Form
     private readonly ComboBox _cmbStart;
     private readonly ComboBox _cmbEnd;
     private readonly CheckBox[] _dayChecks = new CheckBox[7];
+    private readonly ComboBox _cmbYear;
     private readonly ComboBox _cmbMonth;
     private readonly CheckBox[] _weekChecks = new CheckBox[5];
-    private int _year;
     private List<WorkPart> _parts = [];
 
     public int SelectedEmployeeId { get; private set; }
@@ -33,7 +33,7 @@ public class ScheduleInputDialog : Form
         .Select(c => (DayOfWeek)c.Tag!)
         .ToArray();
 
-    public int SelectedYear => _year;
+    public int SelectedYear => (int)_cmbYear.SelectedItem!;
     public int SelectedMonth => _cmbMonth.SelectedIndex + 1;
     public int[]? SelectedWeekNums
     {
@@ -48,13 +48,16 @@ public class ScheduleInputDialog : Form
         }
     }
 
-    public ScheduleInputDialog(IEnumerable<Employee> employees, IEnumerable<WorkPart>? workParts = null, DateTime? defaultDate = null)
+    /// <param name="viewYear">화면에 보고 있는 연도 (적용 기간 기본값)</param>
+    /// <param name="viewMonth">화면에 보고 있는 월 (적용 기간 기본값)</param>
+    /// <param name="defaultDate">빈 칸 더블클릭으로 연 날짜. 지정하면 그 날의 주차·요일만 선택</param>
+    public ScheduleInputDialog(IEnumerable<Employee> employees, IEnumerable<WorkPart>? workParts,
+        int viewYear, int viewMonth, DateTime? defaultDate = null)
     {
-        // 빈 칸 더블클릭으로 열면 그 날짜가 속한 주차의 연/월 기준 (1/1이 전년 12월 5주차일 수 있음)
+        // 더블클릭한 날짜는 그 주차의 연/월 기준 (1/1이 전년 12월 5주차일 수 있음)
         var (defaultYear, defaultMonth, defaultWeek) = defaultDate is { } d
             ? TimeHelper.GetWeekPosition(d)
-            : (DateTime.Today.Year, DateTime.Today.Month, 0);
-        _year = defaultYear;
+            : (viewYear, viewMonth, 0);
         _parts = workParts?.ToList() ?? [];
 
         Text = "스케줄 추가";
@@ -191,19 +194,28 @@ public class ScheduleInputDialog : Form
         Controls.Add(CreateSectionLabel("적용 기간", y));
         y += 22;
 
-        Controls.Add(new Label
+        _cmbYear = new ComboBox
         {
-            Text = $"{_year}년", Location = new Point(25, y + 3), Size = new Size(55, 20),
-            Font = new Font("맑은 고딕", 9.5f, FontStyle.Bold), ForeColor = ColorPalette.Text
-        });
+            Location = new Point(25, y), Size = new Size(85, 28),
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            FormattingEnabled = true, FormatString = "0년"
+        };
+        // 올해와 내년은 항상 선택 가능 (12월에 내년 1월 근무를 미리 등록)
+        var firstYear = Math.Min(defaultYear, DateTime.Today.Year);
+        var lastYear = Math.Max(defaultYear, DateTime.Today.Year + 1);
+        for (var year = firstYear; year <= lastYear; year++) _cmbYear.Items.Add(year);
+        _cmbYear.SelectedItem = defaultYear;
+        _cmbYear.SelectedIndexChanged += (_, _) => UpdateWeekCheckboxes();
+        Controls.Add(_cmbYear);
+
         _cmbMonth = new ComboBox
         {
-            Location = new Point(85, y), Size = new Size(75, 28),
+            Location = new Point(116, y), Size = new Size(75, 28),
             DropDownStyle = ComboBoxStyle.DropDownList
         };
         for (var m = 1; m <= 12; m++) _cmbMonth.Items.Add($"{m}월");
         _cmbMonth.SelectedIndex = defaultMonth - 1;
-        _cmbMonth.SelectedIndexChanged += CmbMonth_Changed;
+        _cmbMonth.SelectedIndexChanged += (_, _) => UpdateWeekCheckboxes();
         Controls.Add(_cmbMonth);
 
         y += 34;
@@ -275,6 +287,7 @@ public class ScheduleInputDialog : Form
                     : i < 5 ? ColorPalette.Primary : ColorPalette.TextTertiary
             };
             _dayChecks[i].FlatAppearance.BorderSize = 1;
+            _dayChecks[i].FlatAppearance.CheckedBackColor = ColorPalette.NavActiveBg;
             _dayChecks[i].FlatAppearance.BorderColor = i < 5 ? ColorPalette.Primary : ColorPalette.Border;
             var dc = _dayChecks[i];
             var isWE = isWeekend;
@@ -335,7 +348,8 @@ public class ScheduleInputDialog : Form
         _cmbEmployee.TabIndex = 0;
         _cmbStart.TabIndex = 1;
         _cmbEnd.TabIndex = 2;
-        _cmbMonth.TabIndex = 3;
+        _cmbYear.TabIndex = 3;
+        _cmbMonth.TabIndex = 4;
         btnOk.TabIndex = 10;
         btnCancel.TabIndex = 11;
     }
@@ -348,16 +362,16 @@ public class ScheduleInputDialog : Form
         ForeColor = ColorPalette.TextSecondary
     };
 
-    private void CmbMonth_Changed(object? sender, EventArgs e) => UpdateWeekCheckboxes();
-
     private void UpdateWeekCheckboxes()
     {
-        var month = _cmbMonth.SelectedIndex + 1;
-        var totalWeeks = TimeHelper.GetTotalWeeks(_year, month);
+        var totalWeeks = TimeHelper.GetTotalWeeks(SelectedYear, SelectedMonth);
+        // 전체 주차를 고른 상태면 4주 → 5주인 달로 바꿔도 5주차까지 선택 유지
+        var allWeeks = _weekChecks.Where(c => c.Enabled).All(c => c.Checked);
         for (var i = 0; i < 5; i++)
         {
             _weekChecks[i].Enabled = (i + 1) <= totalWeeks;
             if (!_weekChecks[i].Enabled) _weekChecks[i].Checked = false;
+            else if (allWeeks) _weekChecks[i].Checked = true;
         }
     }
 

@@ -251,7 +251,7 @@ public class ScheduleTab : UserControl
         }
 
         var parts = (await _workPartRepo.GetActiveAsync()).ToList();
-        using var dlg = new ScheduleInputDialog(employees, parts);
+        using var dlg = new ScheduleInputDialog(employees, parts, _year, _month);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
         try
@@ -348,7 +348,7 @@ public class ScheduleTab : UserControl
         if (employees.Count == 0) return;
 
         var parts = (await _workPartRepo.GetActiveAsync()).ToList();
-        using var dlg = new ScheduleInputDialog(employees, parts, e.Date);
+        using var dlg = new ScheduleInputDialog(employees, parts, _year, _month, e.Date);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
         try
