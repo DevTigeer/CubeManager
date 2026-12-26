@@ -77,6 +77,20 @@ public static class TimeHelper
         return (wednesday.Year, wednesday.Month);
     }
 
+    /// <summary>
+    /// 날짜가 속한 주차의 (연, 월, 주차). 월초/연초에는 날짜의 달과 다를 수 있다.
+    /// ex) 2027-01-01(금) → 수요일=12/30 → 2026년 12월 5주차
+    /// </summary>
+    public static (int year, int month, int weekNum) GetWeekPosition(DateTime date)
+    {
+        var monday = date.Date;
+        while (monday.DayOfWeek != DayOfWeek.Monday)
+            monday = monday.AddDays(-1);
+
+        var (year, month) = GetSalaryMonth(monday);
+        return (year, month, GetWeekOfMonth(monday));
+    }
+
     /// <summary>해당 월의 총 주차 수 (수요일 기준)</summary>
     public static int GetTotalWeeks(int year, int month)
     {

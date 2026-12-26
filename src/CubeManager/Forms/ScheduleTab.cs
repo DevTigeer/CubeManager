@@ -106,10 +106,7 @@ public class ScheduleTab : UserControl
         Controls.Add(topBar);
 
         // 현재 주차 초기화
-        var now = DateTime.Today;
-        _year = now.Year;
-        _month = now.Month;
-        _weekNum = TimeHelper.GetWeekOfMonth(now);
+        (_year, _month, _weekNum) = TimeHelper.GetWeekPosition(DateTime.Today);
         _ = LoadWeekAsync();
     }
 
@@ -146,10 +143,13 @@ public class ScheduleTab : UserControl
 
             var schedules = await _scheduleService.GetWeekScheduleAsync(_year, _month, _weekNum);
 
-            var holidays = await _holidayRepo.GetByYearAsync(start.Year);
-            var holidayDates = new HashSet<string>(holidays
-                .Where(h => !h.IsWeekend)
-                .Select(h => h.HolidayDate));
+            // 연말 주차(12/28~1/3)는 두 해에 걸치므로 양쪽 연도를 모두 조회 (신정 누락 방지)
+            var holidayDates = new HashSet<string>();
+            foreach (var year in new[] { start.Year, end.Year }.Distinct())
+            {
+                var holidays = await _holidayRepo.GetByYearAsync(year);
+                holidayDates.UnionWith(holidays.Where(h => !h.IsWeekend).Select(h => h.HolidayDate));
+            }
 
             _timeTable.SetData(schedules, start, end, holidayDates);
 
@@ -374,15 +374,23 @@ public class ScheduleTab : UserControl
 
     private async void TimeTable_BlockClicked(object? sender, ScheduleBlockClickEventArgs e)
     {
+        var name = e.Schedule.EmployeeName ?? $"ID:{e.Schedule.EmployeeId}";
         var result = MessageBox.Show(
-            $"{e.Schedule.EmployeeName}\n{e.Schedule.WorkDate} {e.Schedule.StartTime}~{e.Schedule.EndTime}\n\n삭제하시겠습니까?",
-            "스케줄", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            $"{name}\n{e.Schedule.WorkDate} {e.Schedule.StartTime}~{e.Schedule.EndTime}\n\n이 근무를 삭제하시겠습니까?",
+            "스케줄 삭제", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
 
         if (result != DialogResult.Yes) return;
 
-        await _scheduleService.DeleteScheduleAsync(e.Schedule.Id);
-        ToastNotification.Show("스케줄이 삭제되었습니다.", ToastType.Success);
-        await LoadWeekAsync();
+        try
+        {
+            await _scheduleService.DeleteScheduleAsync(e.Schedule.Id);
+            ToastNotification.Show($"{name} 스케줄이 삭제되었습니다.", ToastType.Success);
+            await LoadWeekAsync();
+        }
+        catch (Exception ex)
+        {
+            ToastNotification.Show($"삭제 실패: {ex.Message}", ToastType.Error);
+        }
     }
 
     private async void TimeTable_BlockEditRequested(object? sender, ScheduleBlockClickEventArgs e)

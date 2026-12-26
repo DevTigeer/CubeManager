@@ -50,8 +50,11 @@ public class ScheduleInputDialog : Form
 
     public ScheduleInputDialog(IEnumerable<Employee> employees, IEnumerable<WorkPart>? workParts = null, DateTime? defaultDate = null)
     {
-        var now = defaultDate ?? DateTime.Today;
-        _year = now.Year;
+        // 빈 칸 더블클릭으로 열면 그 날짜가 속한 주차의 연/월 기준 (1/1이 전년 12월 5주차일 수 있음)
+        var (defaultYear, defaultMonth, defaultWeek) = defaultDate is { } d
+            ? TimeHelper.GetWeekPosition(d)
+            : (DateTime.Today.Year, DateTime.Today.Month, 0);
+        _year = defaultYear;
         _parts = workParts?.ToList() ?? [];
 
         Text = "스케줄 추가";
@@ -199,7 +202,7 @@ public class ScheduleInputDialog : Form
             DropDownStyle = ComboBoxStyle.DropDownList
         };
         for (var m = 1; m <= 12; m++) _cmbMonth.Items.Add($"{m}월");
-        _cmbMonth.SelectedIndex = now.Month - 1;
+        _cmbMonth.SelectedIndex = defaultMonth - 1;
         _cmbMonth.SelectedIndexChanged += CmbMonth_Changed;
         Controls.Add(_cmbMonth);
 
@@ -293,9 +296,8 @@ public class ScheduleInputDialog : Form
             var idx = dow == 0 ? 6 : dow - 1;
             _dayChecks[idx].Checked = true;
 
-            var weekOfMonth = TimeHelper.GetWeekOfMonth(defaultDate.Value);
             for (var i = 0; i < 5; i++)
-                _weekChecks[i].Checked = (i + 1) == weekOfMonth;
+                _weekChecks[i].Checked = (i + 1) == defaultWeek;
         }
 
         y += 48;

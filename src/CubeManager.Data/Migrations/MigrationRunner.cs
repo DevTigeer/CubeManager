@@ -39,7 +39,8 @@ public class MigrationRunner
             new V024_RecomputeCashBalance(),
             new V025_CashRefDateReset(),
             new V026_ReservationVerified(),
-            new V027_FixHolidays()
+            new V027_FixHolidays(),
+            new V028_FreePassDiscount()
         ];
     }
 

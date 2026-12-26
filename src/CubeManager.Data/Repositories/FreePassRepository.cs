@@ -14,7 +14,7 @@ public class FreePassRepository : IFreePassRepository
     {
         using var conn = _db.CreateConnection();
         return await conn.QueryAsync<FreePass>(
-            "SELECT id, pass_number, customer_name, headcount, phone, reason, note, " +
+            "SELECT id, pass_number, customer_name, headcount, phone, reason, discount_rate, note, " +
             "issued_date, used_date, is_used " +
             "FROM free_passes ORDER BY id DESC");
     }
@@ -23,7 +23,7 @@ public class FreePassRepository : IFreePassRepository
     {
         using var conn = _db.CreateConnection();
         return await conn.QueryAsync<FreePass>(
-            "SELECT id, pass_number, customer_name, headcount, phone, reason, note, " +
+            "SELECT id, pass_number, customer_name, headcount, phone, reason, discount_rate, note, " +
             "issued_date, used_date, is_used " +
             "FROM free_passes WHERE issued_date LIKE @pattern ORDER BY id DESC",
             new { pattern = $"{yearMonth}%" });
@@ -42,8 +42,8 @@ public class FreePassRepository : IFreePassRepository
     {
         using var conn = _db.CreateConnection();
         return await conn.ExecuteScalarAsync<int>(
-            "INSERT INTO free_passes (pass_number, customer_name, headcount, phone, reason, note, issued_date, is_used) " +
-            "VALUES (@PassNumber, @CustomerName, @Headcount, @Phone, @Reason, @Note, @IssuedDate, 0); " +
+            "INSERT INTO free_passes (pass_number, customer_name, headcount, phone, reason, discount_rate, note, issued_date, is_used) " +
+            "VALUES (@PassNumber, @CustomerName, @Headcount, @Phone, @Reason, @DiscountRate, @Note, @IssuedDate, 0); " +
             "SELECT last_insert_rowid()", pass);
     }
 

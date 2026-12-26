@@ -132,6 +132,7 @@ UI → Core ← Data
 | V017 | checklist_template_days (요일 매핑 분리) |
 | V018 | 금요일 마감 체크리스트 |
 | V019 | 일요일 체크리스트 (인터폰 + 장치점검) |
+| V028 | free_passes 할인율(discount_rate) 컬럼, 기존 발급분은 100(무료) |
 
 ---
 
@@ -157,9 +158,9 @@ UI → Core ← Data
 ### 하드코딩 (코드 내 고정)
 | 항목 | 값 | 파일 |
 |------|-----|------|
-| 성인 요금표 | 2인=36,000~7인=91,000 | CustomerCalcDialog.cs |
-| 아동 요금 | 카드 11,000 / 현금 10,000 | CustomerCalcDialog.cs |
-| 할인 정책 | 계좌 1,000 / 군인 2,000 / 생일 2,000 / 재방문 1,000 / 리뷰 1,000 | CustomerCalcDialog.cs |
+| 성인 요금표 | 2인=36,000~7인=91,000 | CustomerPriceCalculator.cs |
+| 아동 요금 | 카드 11,000 / 현금 10,000 | CustomerPriceCalculator.cs |
+| 할인 정책 | 계좌 1,000 / 군인 2,000 / 생일 2,000 / 재방문 1,000 / 리뷰 1,000 | CustomerPriceCalculator.cs |
 | 지점명 | 인천구월점 | HeaderPanel.cs |
 | 이용권 시작번호 | A2000 | FreePassRepository.cs |
 

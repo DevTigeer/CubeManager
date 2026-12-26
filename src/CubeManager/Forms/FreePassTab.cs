@@ -7,7 +7,7 @@ namespace CubeManager.Forms;
 
 /// <summary>
 /// 무료이용권 관리 탭.
-/// 월최고기록/장치보상/기타 사유로 발급, A2000부터 순차 번호.
+/// 월최고기록/장치보상/기타 사유로 무료·30%·50% 할인 이용권 발급, A2000부터 순차 번호.
 /// </summary>
 public class FreePassTab : UserControl
 {
@@ -20,8 +20,12 @@ public class FreePassTab : UserControl
     private readonly TextBox _txtName;
     private readonly NumericUpDown _numCount;
     private readonly TextBox _txtPhone;
+    private readonly ComboBox _cmbDiscount;
     private readonly ComboBox _cmbReason;
     private readonly TextBox _txtNote;
+
+    // 구분 콤보 순서와 1:1 대응 (DiscountRate, 100=무료)
+    private static readonly int[] DiscountRates = [100, 30, 50];
 
     public FreePassTab(IFreePassRepository repo)
     {
@@ -98,6 +102,16 @@ public class FreePassTab : UserControl
         _txtPhone = new TextBox { Size = new Size(120, 25), Font = nf, PlaceholderText = "010-0000-0000" };
         inputFlow.Controls.Add(_txtPhone);
 
+        inputFlow.Controls.Add(MakeLabel("구분:", 50, nf, 6));
+        _cmbDiscount = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Size = new Size(95, 25), Font = nf,
+            Items = { "무료", "30% 할인", "50% 할인" }
+        };
+        _cmbDiscount.SelectedIndex = 0;
+        inputFlow.Controls.Add(_cmbDiscount);
+
         inputFlow.Controls.Add(MakeLabel("사유:", 50, nf, 6));
         _cmbReason = new ComboBox
         {
@@ -128,6 +142,14 @@ public class FreePassTab : UserControl
 
         inputBox.Controls.Add(inputFlow);
 
+        // 창이 좁아 입력칸이 두 줄로 넘어가면 발급 버튼이 가려지지 않도록 높이를 맞춘다
+        inputFlow.SizeChanged += (_, _) =>
+        {
+            var chrome = inputBox.Height - inputFlow.Height;
+            var needed = inputFlow.GetPreferredSize(new Size(inputFlow.Width, 0)).Height + chrome;
+            inputBox.Height = Math.Max(85, needed);
+        };
+
         // ========== 3. 그리드 ==========
         _grid = new DataGridView { Dock = DockStyle.Fill };
         GridTheme.ApplyTheme(_grid);
@@ -141,6 +163,8 @@ public class FreePassTab : UserControl
             new DataGridViewTextBoxColumn { Name = "Count", HeaderText = "인원", FillWeight = 6,
                 DefaultCellStyle = GridTheme.CenterStyle },
             new DataGridViewTextBoxColumn { Name = "Phone", HeaderText = "전화번호", FillWeight = 14 },
+            new DataGridViewTextBoxColumn { Name = "Discount", HeaderText = "구분", FillWeight = 9,
+                DefaultCellStyle = GridTheme.CenterStyle },
             new DataGridViewTextBoxColumn { Name = "Reason", HeaderText = "사유", FillWeight = 9,
                 DefaultCellStyle = GridTheme.CenterStyle },
             new DataGridViewTextBoxColumn { Name = "IssuedDate", HeaderText = "발급일", FillWeight = 10,
@@ -194,17 +218,19 @@ public class FreePassTab : UserControl
                 Headcount = (int)_numCount.Value,
                 Phone = string.IsNullOrWhiteSpace(_txtPhone.Text) ? null : _txtPhone.Text.Trim(),
                 Reason = reasonCode,
+                DiscountRate = DiscountRates[_cmbDiscount.SelectedIndex],
                 Note = string.IsNullOrWhiteSpace(_txtNote.Text) ? null : _txtNote.Text.Trim(),
                 IssuedDate = DateTime.Today.ToString("yyyy-MM-dd")
             };
 
             await _repo.InsertAsync(pass);
-            ToastNotification.Show($"무료이용권 {passNumber} 발급 완료.", ToastType.Success);
+            ToastNotification.Show($"이용권 {passNumber} ({pass.DiscountLabel}) 발급 완료.", ToastType.Success);
 
             // 입력 초기화
             _txtName.Clear();
             _numCount.Value = 2;
             _txtPhone.Clear();
+            _cmbDiscount.SelectedIndex = 0;
             _cmbReason.SelectedIndex = 0;
             _txtNote.Clear();
             _txtName.Focus();
@@ -308,6 +334,18 @@ public class FreePassTab : UserControl
                 row.Cells["Phone"].Value = p.Phone ?? "";
                 row.Cells["IssuedDate"].Value = FormatDate(p.IssuedDate);
                 row.Cells["UsedDate"].Value = p.IsUsed ? FormatDate(p.UsedDate) : "";
+
+                // 구분 태그
+                var (discountBg, discountFg) = p.DiscountRate switch
+                {
+                    >= 100 => ColorPalette.AccentGreen,
+                    >= 50 => ColorPalette.AccentOrange,
+                    _ => ColorPalette.AccentBlue
+                };
+                row.Cells["Discount"].Value = p.DiscountLabel;
+                row.Cells["Discount"].Style.BackColor = discountBg;
+                row.Cells["Discount"].Style.ForeColor = discountFg;
+                row.Cells["Discount"].Style.Font = new Font("맑은 고딕", 9f, FontStyle.Bold);
 
                 // 사유 태그
                 var (reasonText, reasonBg, reasonFg) = p.Reason switch

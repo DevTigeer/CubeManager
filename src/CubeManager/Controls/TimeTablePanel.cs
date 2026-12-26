@@ -18,6 +18,7 @@ public class TimeTablePanel : Panel
     private DateTime _weekStart;
     private DateTime _weekEnd;
     private readonly TimeTablePainter _painter = new();
+    private ContextMenuStrip? _blockMenu;
     private const int HeaderHeight = TimeTablePainter.HeaderHeight;
     private const int TimeColWidth = TimeTablePainter.TimeColWidth;
 
@@ -58,49 +59,109 @@ public class TimeTablePanel : Panel
         var (dayIdx, slotIdx) = HitTest(e.Location);
         if (dayIdx < 0 || slotIdx < 0) return;
 
-        var date = _weekStart.AddDays(dayIdx);
-        var hit = _schedules.FirstOrDefault(s =>
-            s.WorkDate == date.ToString("yyyy-MM-dd") &&
-            Array.IndexOf(TimeHelper.TimeSlots, s.StartTime) <= slotIdx &&
-            Array.IndexOf(TimeHelper.TimeSlots, s.EndTime) > slotIdx);
-
-        if (hit == null) return;
-
-        var menu = new ContextMenuStrip();
-        menu.BackColor = ColorPalette.Card;
-        menu.ForeColor = ColorPalette.Text;
-        menu.Font = DesignTokens.FontBody;
-
-        var editItem = new ToolStripMenuItem("직원 변경");
-        editItem.Click += (_, _) => BlockEditRequested?.Invoke(this, new ScheduleBlockClickEventArgs(hit));
-        menu.Items.Add(editItem);
-
-        var deleteItem = new ToolStripMenuItem("삭제");
-        deleteItem.ForeColor = ColorPalette.Danger;
-        deleteItem.Click += (_, _) => BlockClicked?.Invoke(this, new ScheduleBlockClickEventArgs(hit));
-        menu.Items.Add(deleteItem);
-
-        menu.Show(this, e.Location);
+        var hits = FindSchedulesAt(dayIdx, slotIdx);
+        if (hits.Count > 0) ShowBlockMenu(hits, dayIdx, slotIdx, e.Location);
     }
 
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         base.OnMouseDoubleClick(e);
+        if (e.Button != MouseButtons.Left) return;
+
         var (dayIdx, slotIdx) = HitTest(e.Location);
         if (dayIdx < 0 || slotIdx < 0) return;
 
-        var date = _weekStart.AddDays(dayIdx);
-        var slot = TimeHelper.TimeSlots[slotIdx];
-
-        var hit = _schedules.FirstOrDefault(s =>
-            s.WorkDate == date.ToString("yyyy-MM-dd") &&
-            Array.IndexOf(TimeHelper.TimeSlots, s.StartTime) <= slotIdx &&
-            Array.IndexOf(TimeHelper.TimeSlots, s.EndTime) > slotIdx);
-
-        if (hit != null)
-            BlockClicked?.Invoke(this, new ScheduleBlockClickEventArgs(hit));
+        var hits = FindSchedulesAt(dayIdx, slotIdx);
+        if (hits.Count > 1)
+            ShowBlockMenu(hits, dayIdx, slotIdx, e.Location); // 여러 명이면 누구인지 먼저 고르게 함
+        else if (hits.Count == 1)
+            BlockClicked?.Invoke(this, new ScheduleBlockClickEventArgs(hits[0]));
         else
-            EmptyCellDoubleClicked?.Invoke(this, new EmptyCellClickEventArgs(date, slot));
+            EmptyCellDoubleClicked?.Invoke(this,
+                new EmptyCellClickEventArgs(_weekStart.AddDays(dayIdx), TimeHelper.TimeSlots[slotIdx]));
+    }
+
+    /// <summary>해당 칸에 근무 중인 모든 스케줄. 범위 판정은 TimeTablePainter 의 블록 그리기와 동일.</summary>
+    private List<Schedule> FindSchedulesAt(int dayIdx, int slotIdx)
+    {
+        var date = _weekStart.AddDays(dayIdx).ToString("yyyy-MM-dd");
+        return _schedules.Where(s =>
+        {
+            if (s.WorkDate != date) return false;
+            var start = Array.IndexOf(TimeHelper.TimeSlots, s.StartTime);
+            var end = Array.IndexOf(TimeHelper.TimeSlots, s.EndTime);
+            if (start < 0 || end < 0) return false;
+            if (end <= start) end = TimeHelper.TimeSlots.Length - 1;
+            return start <= slotIdx && end > slotIdx;
+        }).ToList();
+    }
+
+    /// <summary>그 시간에 근무하는 직원을 한 명씩 나열해 삭제/변경 대상을 고르는 메뉴</summary>
+    private void ShowBlockMenu(List<Schedule> hits, int dayIdx, int slotIdx, Point location)
+    {
+        _blockMenu?.Dispose();
+        _blockMenu = new ContextMenuStrip
+        {
+            Renderer = new DarkMenuRenderer { RoundedEdges = false },
+            ShowImageMargin = false,
+            BackColor = ColorPalette.Card,
+            ForeColor = ColorPalette.Text,
+            Font = DesignTokens.FontBody
+        };
+
+        var date = _weekStart.AddDays(dayIdx);
+        _blockMenu.Items.Add(new ToolStripLabel(
+            $"{date:M/d}({"일월화수목금토"[(int)date.DayOfWeek]}) {TimeHelper.TimeSlots[slotIdx]} 근무 {hits.Count}명")
+        {
+            ForeColor = ColorPalette.TextSecondary, Font = DesignTokens.FontBodySmall
+        });
+        _blockMenu.Items.Add(new ToolStripSeparator());
+
+        foreach (var s in hits)
+        {
+            var item = new ToolStripMenuItem($"{NameOf(s)} 삭제   {s.StartTime}~{s.EndTime}")
+            {
+                ForeColor = ControlPaint.Light(ColorPalette.Danger, 1.2f)
+            };
+            item.Click += (_, _) => BlockClicked?.Invoke(this, new ScheduleBlockClickEventArgs(s));
+            _blockMenu.Items.Add(item);
+        }
+
+        _blockMenu.Items.Add(new ToolStripSeparator());
+        foreach (var s in hits)
+        {
+            var item = new ToolStripMenuItem($"{NameOf(s)} → 다른 직원으로 변경");
+            item.Click += (_, _) => BlockEditRequested?.Invoke(this, new ScheduleBlockClickEventArgs(s));
+            _blockMenu.Items.Add(item);
+        }
+
+        _blockMenu.Show(this, location);
+
+        static string NameOf(Schedule s) => s.EmployeeName ?? $"ID:{s.EmployeeId}";
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _blockMenu?.Dispose();
+        base.Dispose(disposing);
+    }
+
+    /// <summary>어두운 메뉴. 기본 강조색(밝은 하늘색)은 흰 글자가 안 읽혀 직접 칠한다.</summary>
+    private sealed class DarkMenuRenderer() : ToolStripProfessionalRenderer(new DarkMenuColors())
+    {
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            using var brush = new SolidBrush(e.Item.Selected ? ColorPalette.TextTertiary : ColorPalette.Card);
+            e.Graphics.FillRectangle(brush, new Rectangle(Point.Empty, e.Item.Size));
+        }
+    }
+
+    private sealed class DarkMenuColors : ProfessionalColorTable
+    {
+        public override Color MenuBorder => ColorPalette.Border;
+        public override Color ToolStripDropDownBackground => ColorPalette.Card;
+        public override Color SeparatorDark => ColorPalette.Border;
+        public override Color SeparatorLight => ColorPalette.Border;
     }
 
     private (int dayIdx, int slotIdx) HitTest(Point pt)
